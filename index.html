@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>進階自訂任務賓果</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f6f9;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            margin: 0;
+        }
+        h1 { color: #333; margin-bottom: 5px; font-size: 24px; }
+        .sub { color: #666; margin-top: 0; margin-bottom: 20px; font-size: 14px; }
+        
+        /* 畫布樣式 */
+        canvas {
+            background: #ffffff;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+            cursor: pointer;
+        }
+
+        /* 歷史任務區樣式 */
+        .history-container {
+            width: 100%;
+            max-width: 400px;
+            margin-top: 25px;
+            background: white;
+            padding: 15px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+        }
+        .history-title {
+            font-weight: bold;
+            color: #444;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 15px;
+        }
+        .history-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            max-height: 120px;
+            overflow-y: auto;
+        }
+        .task-tag {
+            background: #eef2f7;
+            color: #4a5568;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 13px;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: 1px solid #e2e8f0;
+        }
+        .task-tag:hover {
+            background: #edf2f7;
+            border-color: #cbd5e0;
+        }
+        .task-tag.selected {
+            background: #3182ce;
+            color: white;
+            border-color: #3182ce;
+        }
+
+        /* 控制按鈕 */
+        .btn-group {
+            margin-top: 15px;
+            display: flex;
+            gap: 10px;
+        }
+        button {
+            padding: 10px 18px;
+            font-size: 14px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+        .btn-reset { background: #e53e3e; color: white; }
+        .btn-clear-history { background: #718096; color: white; font-size: 12px; padding: 5px 10px; border-radius: 4px;}
+    </style>
+</head>
+<body>
+
+    <h1>🎯 自訂任務賓果盤</h1>
+    <div class="sub">💡 點擊「空白格」可直接輸入新任務。點擊「已有任務」可切換完成狀態！</div>
+    
+    <!-- 賓果畫布 -->
+    <canvas id="bingoCanvas" width="390" height="390"></canvas>
+
+    <div class="btn-group">
+        <button class="btn-reset" onclick="clearCurrentGrid()">清空今日賓果盤</button>
+    </div>
+
+    <!-- 過去的任務（歷史庫） -->
+    <div class="history-container">
+        <div class="history-title">
+            <span>📚 過去累積的任務（點擊可選取放入網格）</span>
+            <button class="btn-clear-history" onclick="clearHistory()">清除紀錄</button>
+        </div>
+        <div class="history-tags" id="historyTags">
+            <!-- 歷史標籤會由 JS 動態生成 -->
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('bingoCanvas');
+        const ctx = canvas.getContext('2d');
+        const gridSize = 3; 
+        const cellSize = canvas.width / gridSize;
+
+        // 資料狀態（優先從 LocalStorage 讀取）
+        let bingoGrid = JSON.parse(localStorage.getItem('todayBingoGrid')) || createEmptyGrid();
+        let taskHistory = JSON.parse(localStorage.getItem('taskHistory')) || ["喝水1500cc", "閱讀20分鐘", "運動30分鐘", "整理房間"];
+        
+        let selectedHistoryTask = null; // 目前選中的歷史任務
+
+        // 創建空網格
+        function createEmptyGrid() {
+            let grid = [];
+            for (let i = 0; i < gridSize; i++) {
+                grid[i] = [];
+                for (let j = 0; j < gridSize; j++) {
+                    grid[i][j] = { text: "點擊輸入任務", completed: false, isPlaceholder: true };
+                }
+            }
+            return grid;
+        }
+
+        // 保存資料到 LocalStorage
+        function saveData() {
+            localStorage.setItem('todayBingoGrid', JSON.stringify(bingoGrid));
+            localStorage.setItem('taskHistory', JSON.stringify(taskHistory));
+        }
+
+        // 渲染歷史任務標籤
+        function renderHistoryTags() {
+            const container = document.getElementById('historyTags');
+            container.innerHTML = '';
+            
+            if(taskHistory.length === 0) {
+                container.innerHTML = '<span style="color:#aaa; font-size:13px;">尚無歷史任務，在上方格內輸入後會自動儲存。</span>';
+                return;
+            }
+
+            taskHistory.forEach(task => {
+                const tag = document.createElement('span');
+                tag.className = 'task-tag' + (selectedHistoryTask === task ? ' selected' : '');
+                tag.innerText = task;
+                
+                // 點擊歷史標籤切換選取狀態
+                tag.onclick = () => {
+                    if (selectedHistoryTask === task) {
+                        selectedHistoryTask = null; // 取消選取
+                    } else {
+                        selectedHistoryTask = task;
+                    }
+                    renderHistoryTags();
+                };
+                container.appendChild(tag);
+            });
+        }
+
+        // 畫畫布
+        function drawBingo() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            for (let r = 0; r < gridSize; r++) {
+                for (let c = 0; c < gridSize; c++) {
+                    const x = c * cellSize;
+                    const y = r * cellSize;
+                    const cell = bingoGrid[r][c];
+
+                    // 1. 背景色
+                    if (cell.isPlaceholder) {
+                        ctx.fillStyle = '#fafafa'; // 提示輸入的空白格
+                    } else {
+                        ctx.fillStyle = cell.completed ? '#e6fffa' : '#ffffff'; 
+                    }
+                    ctx.fillRect(x, y, cellSize, cellSize);
+
+                    // 2. 邊框
+                    ctx.strokeStyle = '#e2e8f0';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(x, y, cellSize, cellSize);
+
+                    // 3. 繪製文字
+                    if (cell.isPlaceholder) {
+                        ctx.fillStyle = '#cbd5e0';
+                        ctx.font = 'italic 13px sans-serif';
+                    } else {
+                        ctx.fillStyle = cell.completed ? '#319795' : '#2d3748';
+                        ctx.font = 'bold 14px sans-serif';
+                    }
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    wrapText(ctx, cell.text, x + cellSize/2, y + cellSize/2, cellSize - 20, 20);
+
+                    // 4. 完成後的勾圈特效
+                    if (cell.completed && !cell.isPlaceholder) {
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(49, 151, 149, 0.25)';
+                        ctx.lineWidth = 5;
+                        ctx.beginPath();
+                        ctx.arc(x + cellSize/2, y + cellSize/2, cellSize/3, 0, Math.PI * 2);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+            }
+            checkBingo();
+        }
+
+        // 文字換行輔助
+        function wrapText(context, text, x, y, maxWidth, lineHeight) {
+            let words = text.split('');
+            let line = '';
+            let lines = [];
+            for(let n = 0; n < words.length; n++) {
+                let testLine = line + words[n];
+                if (context.measureText(testLine).width > maxWidth && n > 0) {
+                    lines.push(line);
+                    line = words[n];
+                } else { line = testLine; }
+            }
+            lines.push(line);
+            let startY = y - ((lines.length - 1) * lineHeight) / 2;
+            for(let k = 0; k < lines.length; k++) {
+                context.fillText(lines[k], x, startY + (k * lineHeight));
+            }
+        }
+
+        // 點擊畫布事件
+        canvas.addEventListener('click', function(event) {
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = event.clientX - rect.left;
+            const mouseY = event.clientY - rect.top;
+
+            const c = Math.floor(mouseX / cellSize);
+            const r = Math.floor(mouseY / cellSize);
+
+            if (r >= 0 && r < gridSize && c >= 0 && c < gridSize) {
+                const cell = bingoGrid[r][c];
+
+                // 情況 A：如果下方有選取「過去的任務」，直接填入該格子
+                if (selectedHistoryTask) {
+                    bingoGrid[r][c] = { text: selectedHistoryTask, completed: false, isPlaceholder: false };
+                    selectedHistoryTask = null; // 填入後解除選取
+                    saveData();
+                    renderHistoryTags();
+                    drawBingo();
+                } 
+                // 情況 B：如果是空白格，或是想要手動 type in 修改任務
+                else if (cell.isPlaceholder || event.shiftKey) { 
+                    // 註：手機端或平常直接點擊預設格也會觸發
+                    let currentText = cell.isPlaceholder ? "" : cell.text;
+                    let newIntent = prompt("🖊️ 請輸入今天的任務名稱：", currentText);
+                    
+                    if (newIntent !== null && newIntent.trim() !== "") {
+                        let cleanText = newIntent.trim();
+                        bingoGrid[r][c] = { text: cleanText, completed: false, isPlaceholder: false };
+                        
+                        // 檢查歷史庫，若無重複則錄入「過去的任務」
+                        if (!taskHistory.includes(cleanText)) {
+                            taskHistory.unshift(cleanText); // 新任務推到最前面
+                        }
+                        saveData();
+                        renderHistoryTags();
+                        drawBingo();
+                    }
+                } 
+                // 情況 C：點擊已有任務，直接切換「完成 / 未完成」狀態
+                else {
+                    cell.completed = !cell.completed;
+                    saveData();
+                    drawBingo();
+                }
+            }
+        });
+
+        // 檢查 Bingo 連線
+        function checkBingo() {
+            let bingoCount = 0;
+            // 檢查橫豎
+            for (let i = 0; i < gridSize; i++) {
+                if (bingoGrid[i].every(cell => cell.completed && !cell.isPlaceholder)) bingoCount++;
+                if ([0,1,2].every(r => bingoGrid[r][i].completed && !bingoGrid[r][i].isPlaceholder)) bingoCount++;
+            }
+            // 檢查斜線
+            if ([0,1,2].every(i => bingoGrid[i][i].completed && !bingoGrid[i][i].isPlaceholder)) bingoCount++;
+            if ([0,1,2].every(i => bingoGrid[i][2-i].completed && !bingoGrid[i][2-i].isPlaceholder)) bingoCount++;
+
+            // 如果有新連線則提示（這裡做個簡易防重複提示機制）
+            if (bingoCount > 0 && !window.hasAlertedToday) {
+                setTimeout(() => {
+                    alert(`🎉 太棒了！你達成了 ${bingoCount} 條賓果連線！`);
+                    window.hasAlertedToday = true;
+                }, 100);
+            }
+        }
+
+        // 清空今日網格
+        function clearCurrentGrid() {
+            if (confirm("確定要清空今天九宮格上的任務嗎？（不會影響過去的任務紀錄）")) {
+                bingoGrid = createEmptyGrid();
+                window.hasAlertedToday = false;
+                saveData();
+                drawBingo();
+            }
+        }
+
+        // 清除歷史庫
+        function clearHistory() {
+            if (confirm("確定要永久清除所有「過去的任務」紀錄嗎？")) {
+                taskHistory = [];
+                saveData();
+                renderHistoryTags();
+            }
+        }
+
+        // 初始啟動
+        renderHistoryTags();
+        drawBingo();
+    </script>
+</body>
+</html>
